@@ -85,11 +85,13 @@ func parseProtoDescriptors(descriptorPath string, info *ProtoInfo) error {
 					continue
 				}
 
-				if info.OptionalFields[msgType.GetName()] == nil {
-					info.OptionalFields[msgType.GetName()] = make(map[string]bool)
+				// Keyed by the Go type name the converters use: FctNodeActiveLast24h → FctNodeActiveLast24H.
+				goName := normalizeProtoTypeName(msgType.GetName())
+				if info.OptionalFields[goName] == nil {
+					info.OptionalFields[goName] = make(map[string]bool)
 				}
 
-				info.OptionalFields[msgType.GetName()][field.GetName()] = true
+				info.OptionalFields[goName][field.GetName()] = true
 			}
 		}
 	}
