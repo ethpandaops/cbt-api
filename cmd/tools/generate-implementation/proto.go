@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -507,6 +508,34 @@ func toProtoGoName(s string) string {
 
 	return string(b)
 }
+
+// toOapiGoName returns the Go name oapi-codegen generates for a schema property or parameter. Unlike
+// toPascalCase it keeps a letter after a digit lower case: "above_24kib_count" → "Above24kibCount".
+// Port of ToCamelCase from github.com/oapi-codegen/oapi-codegen/v2/pkg/codegen, which oapi-codegen.yaml's
+// default name normalizer uses.
+func toOapiGoName(s string) string {
+	var b strings.Builder
+
+	capNext := true
+
+	for _, r := range strings.Trim(s, " ") {
+		switch {
+		case unicode.IsUpper(r), unicode.IsDigit(r):
+			b.WriteRune(r)
+		case unicode.IsLower(r) && capNext:
+			b.WriteRune(unicode.ToUpper(r))
+		case unicode.IsLower(r):
+			b.WriteRune(r)
+		}
+
+		capNext = strings.ContainsRune(oapiSeparators, r)
+	}
+
+	return b.String()
+}
+
+// oapiSeparators are the word separators of oapi-codegen's ToCamelCase.
+const oapiSeparators = "-#@!$&=.+:;_~ (){}[]"
 
 // toPascalCase converts snake_case to PascalCase.
 // Handles numeric prefixes: "50ms" → "50Ms".

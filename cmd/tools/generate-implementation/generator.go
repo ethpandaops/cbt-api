@@ -217,7 +217,7 @@ func protoToOpenAPI%s(p *clickhouse.%s) handlers.%s {
 // column is the snake_case column name; the OpenAPI and proto structs name it differently
 // when it has an underscore before a digit (custody_4_peer_count → Custody4PeerCount and Custody_4PeerCount).
 func (g *CodeGenerator) generateFieldMapping(column string, fieldType string, nullable bool) string {
-	fieldName := toPascalCase(column)
+	fieldName := toOapiGoName(column)
 	protoName := toProtoGoName(column)
 
 	if nullable {

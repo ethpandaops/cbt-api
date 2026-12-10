@@ -855,3 +855,22 @@ func splitString(s, sep string) []string {
 
 	return result
 }
+
+func TestToOapiGoName(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"above_24kib_count", "Above24kibCount"},
+		{"above_48kib_initcode_count_eq", "Above48kibInitcodeCountEq"},
+		{"custody_4_peer_count", "Custody4PeerCount"},
+		{"p50_ms", "P50Ms"},
+		{"slot_start_date_time", "SlotStartDateTime"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			assert.Equal(t, tt.expected, toOapiGoName(tt.input))
+		})
+	}
+}
