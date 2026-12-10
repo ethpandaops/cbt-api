@@ -624,6 +624,41 @@ func TestParseProtoDescriptors(t *testing.T) {
 				},
 			},
 		},
+		{
+			// protoc-gen-go names the message FctNodeActiveLast24H, which is the type the converters look up.
+			name: "proto3 optional field on a table name with numbers",
+			fds: &descriptorpb.FileDescriptorSet{
+				File: []*descriptorpb.FileDescriptorProto{
+					{
+						Name:    new("test.proto"),
+						Package: new("cbt"),
+						MessageType: []*descriptorpb.DescriptorProto{
+							{
+								Name: new("FctNodeActiveLast24h"),
+								Field: []*descriptorpb.FieldDescriptorProto{
+									{
+										Name: new("updated_date_time"),
+									},
+									{
+										Name:           new("updated_date_time_unix_nano"),
+										Proto3Optional: new(true),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedInfo: &ProtoInfo{
+				QueryBuilders: map[string]string{},
+				RequestTypes:  map[string]string{},
+				ResponseTypes: map[string]string{},
+				RequestFields: map[string]map[string]string{},
+				OptionalFields: map[string]map[string]bool{
+					"FctNodeActiveLast24H": {"updated_date_time_unix_nano": true},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -649,6 +684,8 @@ func TestParseProtoDescriptors(t *testing.T) {
 				RequestTypes:  make(map[string]string),
 				ResponseTypes: make(map[string]string),
 				RequestFields: make(map[string]map[string]string),
+
+				OptionalFields: make(map[string]map[string]bool),
 			}
 
 			err = parseProtoDescriptors(tmpFile.Name(), info)
@@ -672,6 +709,14 @@ func TestParseProtoDescriptors(t *testing.T) {
 
 			// Verify request fields
 			assert.Equal(t, tt.expectedInfo.RequestFields, info.RequestFields)
+
+			// Verify proto3 optional fields
+			wantOptional := tt.expectedInfo.OptionalFields
+			if wantOptional == nil {
+				wantOptional = map[string]map[string]bool{}
+			}
+
+			assert.Equal(t, wantOptional, info.OptionalFields)
 		})
 	}
 }
@@ -854,4 +899,23 @@ func splitString(s, sep string) []string {
 	}
 
 	return result
+}
+
+func TestToOapiGoName(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"above_24kib_count", "Above24kibCount"},
+		{"above_48kib_initcode_count_eq", "Above48kibInitcodeCountEq"},
+		{"custody_4_peer_count", "Custody4PeerCount"},
+		{"p50_ms", "P50Ms"},
+		{"slot_start_date_time", "SlotStartDateTime"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			assert.Equal(t, tt.expected, toOapiGoName(tt.input))
+		})
+	}
 }

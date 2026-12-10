@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -16,6 +17,9 @@ type ProtoInfo struct {
 	RequestTypes  map[string]string            // "fct_block" → "ListFctBlockRequest"
 	ResponseTypes map[string]string            // "fct_block" → "ListFctBlockResponse"
 	RequestFields map[string]map[string]string // "fct_block" → {"slot" → "UInt32Filter", "block_root" → "NullableStringFilter"}
+	// OptionalFields holds the proto3 optional scalar fields of each message, which protoc-gen-go makes pointers:
+	// "FctBlock" → {"slot_start_date_time_unix_nano"}.
+	OptionalFields map[string]map[string]bool
 }
 
 // FilterType represents a filter type definition.
@@ -36,6 +40,8 @@ func analyzeProtos(protoPath string) (*ProtoInfo, error) {
 		RequestTypes:  make(map[string]string),
 		ResponseTypes: make(map[string]string),
 		RequestFields: make(map[string]map[string]string),
+
+		OptionalFields: make(map[string]map[string]bool),
 	}
 
 	// Define known filter types (from clickhouse-proto-gen)
@@ -73,6 +79,20 @@ func parseProtoDescriptors(descriptorPath string, info *ProtoInfo) error {
 		for _, msgType := range file.GetMessageType() {
 			fullName := "." + pkg + "." + msgType.GetName()
 			messageTypes[fullName] = msgType
+
+			for _, field := range msgType.GetField() {
+				if !field.GetProto3Optional() {
+					continue
+				}
+
+				// Keyed by the Go type name the converters use: FctNodeActiveLast24h → FctNodeActiveLast24H.
+				goName := normalizeProtoTypeName(msgType.GetName())
+				if info.OptionalFields[goName] == nil {
+					info.OptionalFields[goName] = make(map[string]bool)
+				}
+
+				info.OptionalFields[goName][field.GetName()] = true
+			}
 		}
 	}
 
@@ -507,6 +527,34 @@ func toProtoGoName(s string) string {
 
 	return string(b)
 }
+
+// toOapiGoName returns the Go name oapi-codegen generates for a schema property or parameter. Unlike
+// toPascalCase it keeps a letter after a digit lower case: "above_24kib_count" → "Above24kibCount".
+// Port of ToCamelCase from github.com/oapi-codegen/oapi-codegen/v2/pkg/codegen, which oapi-codegen.yaml's
+// default name normalizer uses.
+func toOapiGoName(s string) string {
+	var b strings.Builder
+
+	capNext := true
+
+	for _, r := range strings.Trim(s, " ") {
+		switch {
+		case unicode.IsUpper(r), unicode.IsDigit(r):
+			b.WriteRune(r)
+		case unicode.IsLower(r) && capNext:
+			b.WriteRune(unicode.ToUpper(r))
+		case unicode.IsLower(r):
+			b.WriteRune(r)
+		}
+
+		capNext = strings.ContainsRune(oapiSeparators, r)
+	}
+
+	return b.String()
+}
+
+// oapiSeparators are the word separators of oapi-codegen's ToCamelCase.
+const oapiSeparators = "-#@!$&=.+:;_~ (){}[]"
 
 // toPascalCase converts snake_case to PascalCase.
 // Handles numeric prefixes: "50ms" → "50Ms".

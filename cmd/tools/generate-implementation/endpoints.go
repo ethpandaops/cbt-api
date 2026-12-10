@@ -317,7 +317,7 @@ func generateBuilderArgs(params []Param, filterType string) string {
 	// Map operator → parameter
 	argMap := make(map[string]string)
 	for _, p := range params {
-		argMap[p.Operator] = "params." + toPascalCase(p.Name)
+		argMap[p.Operator] = "params." + toOapiGoName(p.Name)
 	}
 
 	// Generate args in expected order based on filter type
