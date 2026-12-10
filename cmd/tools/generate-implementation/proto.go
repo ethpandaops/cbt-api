@@ -17,6 +17,9 @@ type ProtoInfo struct {
 	RequestTypes  map[string]string            // "fct_block" → "ListFctBlockRequest"
 	ResponseTypes map[string]string            // "fct_block" → "ListFctBlockResponse"
 	RequestFields map[string]map[string]string // "fct_block" → {"slot" → "UInt32Filter", "block_root" → "NullableStringFilter"}
+	// OptionalFields holds the proto3 optional scalar fields of each message, which protoc-gen-go makes pointers:
+	// "FctBlock" → {"slot_start_date_time_unix_nano"}.
+	OptionalFields map[string]map[string]bool
 }
 
 // FilterType represents a filter type definition.
@@ -37,6 +40,8 @@ func analyzeProtos(protoPath string) (*ProtoInfo, error) {
 		RequestTypes:  make(map[string]string),
 		ResponseTypes: make(map[string]string),
 		RequestFields: make(map[string]map[string]string),
+
+		OptionalFields: make(map[string]map[string]bool),
 	}
 
 	// Define known filter types (from clickhouse-proto-gen)
@@ -74,6 +79,18 @@ func parseProtoDescriptors(descriptorPath string, info *ProtoInfo) error {
 		for _, msgType := range file.GetMessageType() {
 			fullName := "." + pkg + "." + msgType.GetName()
 			messageTypes[fullName] = msgType
+
+			for _, field := range msgType.GetField() {
+				if !field.GetProto3Optional() {
+					continue
+				}
+
+				if info.OptionalFields[msgType.GetName()] == nil {
+					info.OptionalFields[msgType.GetName()] = make(map[string]bool)
+				}
+
+				info.OptionalFields[msgType.GetName()][field.GetName()] = true
+			}
 		}
 	}
 

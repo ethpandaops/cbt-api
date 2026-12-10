@@ -202,7 +202,7 @@ func protoToOpenAPI%s(p *clickhouse.%s) handlers.%s {
 
 	// Generate field mappings
 	for _, field := range schema.Fields {
-		sb.WriteString(g.generateFieldMapping(field.Name, field.Type, field.Nullable))
+		sb.WriteString(g.generateFieldMapping(field.Name, field.Type, field.Nullable, g.protoInfo.OptionalFields[itemType][field.Name]))
 	}
 
 	sb.WriteString(`	return result
@@ -216,7 +216,8 @@ func protoToOpenAPI%s(p *clickhouse.%s) handlers.%s {
 // generateFieldMapping generates field mapping code for proto→OpenAPI conversion.
 // column is the snake_case column name; the OpenAPI and proto structs name it differently
 // when it has an underscore before a digit (custody_4_peer_count → Custody4PeerCount and Custody_4PeerCount).
-func (g *CodeGenerator) generateFieldMapping(column string, fieldType string, nullable bool) string {
+// optional marks a proto3 optional scalar, which protoc-gen-go already makes a pointer.
+func (g *CodeGenerator) generateFieldMapping(column string, fieldType string, nullable bool, optional bool) string {
 	fieldName := toOapiGoName(column)
 	protoName := toProtoGoName(column)
 
@@ -228,6 +229,13 @@ func (g *CodeGenerator) generateFieldMapping(column string, fieldType string, nu
 		result.%s = &val
 	}
 `, protoName, protoName, fieldName)
+	}
+
+	// Proto3 optional scalars are pointers already, like the OpenAPI field: assigned directly (no &)
+	// Proto: *int64 → OpenAPI: *int64
+	if optional {
+		return fmt.Sprintf(`	result.%s = p.%s
+`, fieldName, protoName)
 	}
 
 	// Check if field is a slice - slices are assigned directly (no &)

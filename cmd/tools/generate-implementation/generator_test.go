@@ -84,6 +84,7 @@ func TestCodeGenerator_generateFieldMapping(t *testing.T) {
 		name      string
 		fieldName string
 		nullable  bool
+		optional  bool
 		expected  []string
 	}{
 		{
@@ -123,12 +124,29 @@ func TestCodeGenerator_generateFieldMapping(t *testing.T) {
 				"result.Custody4LatencyMs = &val",
 			},
 		},
+		{
+			// A proto3 optional scalar is a pointer in both structs.
+			name:      "optional field",
+			fieldName: "datetime64_nanos_unix_nano",
+			optional:  true,
+			expected: []string{
+				"result.Datetime64NanosUnixNano = p.Datetime64NanosUnixNano\n",
+			},
+		},
+		{
+			// oapi-codegen keeps a letter after a digit lower case; protoc-gen-go capitalises it.
+			name:      "non-nullable field with a letter after a digit",
+			fieldName: "above_24kib_count",
+			expected: []string{
+				"result.Above24kibCount = &p.Above_24KibCount",
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := &CodeGenerator{}
-			got := g.generateFieldMapping(tt.fieldName, "string", tt.nullable)
+			got := g.generateFieldMapping(tt.fieldName, "string", tt.nullable, tt.optional)
 
 			for _, expected := range tt.expected {
 				assert.Contains(t, got, expected)
@@ -139,10 +157,11 @@ func TestCodeGenerator_generateFieldMapping(t *testing.T) {
 
 func TestCodeGenerator_generateConverter(t *testing.T) {
 	tests := []struct {
-		name     string
-		spec     *OpenAPISpec
-		itemType string
-		expected []string
+		name      string
+		spec      *OpenAPISpec
+		protoInfo *ProtoInfo
+		itemType  string
+		expected  []string
 	}{
 		{
 			name: "with schema",
@@ -152,23 +171,29 @@ func TestCodeGenerator_generateConverter(t *testing.T) {
 						Fields: []Field{
 							{Name: "slot", Nullable: false},
 							{Name: "block_root", Nullable: true},
+							{Name: "slot_start_date_time_unix_nano", Nullable: false},
 						},
 					},
 				},
 			},
+			protoInfo: &ProtoInfo{OptionalFields: map[string]map[string]bool{
+				"FctBlock": {"slot_start_date_time_unix_nano": true},
+			}},
 			itemType: "FctBlock",
 			expected: []string{
 				"func protoToOpenAPIFctBlock(p *clickhouse.FctBlock) handlers.FctBlock",
 				"result := handlers.FctBlock{}",
 				"result.Slot = &p.Slot",
 				"if p.BlockRoot != nil {",
+				"result.SlotStartDateTimeUnixNano = p.SlotStartDateTimeUnixNano\n",
 				"return result",
 			},
 		},
 		{
-			name:     "without schema",
-			spec:     &OpenAPISpec{Types: map[string]*Type{}},
-			itemType: "Unknown",
+			name:      "without schema",
+			spec:      &OpenAPISpec{Types: map[string]*Type{}},
+			protoInfo: &ProtoInfo{},
+			itemType:  "Unknown",
 			expected: []string{
 				"func protoToOpenAPIUnknown(p *clickhouse.Unknown) handlers.Unknown",
 				"return handlers.Unknown{}",
@@ -178,7 +203,7 @@ func TestCodeGenerator_generateConverter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := &CodeGenerator{spec: tt.spec}
+			g := &CodeGenerator{spec: tt.spec, protoInfo: tt.protoInfo}
 			got := g.generateConverter(tt.itemType)
 
 			for _, expected := range tt.expected {
@@ -209,7 +234,7 @@ func TestCodeGenerator_generateTypeConverters(t *testing.T) {
 		},
 	}
 
-	g := &CodeGenerator{spec: spec}
+	g := &CodeGenerator{spec: spec, protoInfo: &ProtoInfo{}}
 	got := g.generateTypeConverters()
 
 	// Verify header comment
