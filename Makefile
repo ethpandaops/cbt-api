@@ -35,6 +35,9 @@ OUTPUT_FILE := ./openapi.yaml
 PREPROCESS_TOOL := ./cmd/tools/openapi-preprocess
 POSTPROCESS_TOOL := ./cmd/tools/openapi-postprocess
 
+# Generator image, pinned so a release generates with a known version
+CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.34
+
 # Vendored googleapis path
 GOOGLEAPIS_DIR := ./third_party/googleapis
 
@@ -233,11 +236,11 @@ run: build-binary
 		fi; \
 		NATIVE_DSN=$$(echo "$$NATIVE_DSN" | sed "s|localhost|$$CLICKHOUSE_HOSTNAME|g" | sed "s|127\.0\.0\.1|$$CLICKHOUSE_HOSTNAME|g"); \
 	fi; \
-	docker pull ethpandaops/clickhouse-proto-gen:latest; \
+	docker pull $(CLICKHOUSE_PROTO_GEN_IMAGE); \
 	docker run --rm -v "$$(pwd):/workspace" \
 	  --user "$$(id -u):$$(id -g)" \
 	  $$NETWORK_FLAG \
-	  ethpandaops/clickhouse-proto-gen \
+	  $(CLICKHOUSE_PROTO_GEN_IMAGE) \
 	  --dsn "$$NATIVE_DSN" \
 	  --tables "$$TABLES" \
 	  --out /workspace/$$PROTO_OUT \
