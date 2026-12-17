@@ -35,8 +35,8 @@ OUTPUT_FILE := ./openapi.yaml
 PREPROCESS_TOOL := ./cmd/tools/openapi-preprocess
 POSTPROCESS_TOOL := ./cmd/tools/openapi-postprocess
 
-# Generator image, pinned so a release generates with a known version
-CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.34
+# Generator image, pinned by digest so a release generates with a known build
+CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.34@sha256:6d4df5702cecb4c9f039e349987ad0a47d6b216a60d66a5d32408f63ef4843a7
 
 # Vendored googleapis path
 GOOGLEAPIS_DIR := ./third_party/googleapis
