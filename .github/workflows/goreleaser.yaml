@@ -59,6 +59,7 @@ jobs:
           clickhouse:
             dsn: "${{ secrets.CLICKHOUSE_DSN }}"
             database: "${{ secrets.CLICKHOUSE_DATABASE }}"
+            use_final: true # As the deployed API, so test-queries checks the same SQL
             discovery:
               prefixes:
                 - fct

@@ -27,23 +27,28 @@ var (
 	pathParameter = regexp.MustCompile(`\{[^}]+\}`)
 )
 
-// explainer asks ClickHouse to plan each query without running it, and keeps the last result.
-type explainer struct {
-	database.DatabaseClient
+type resultKey struct{}
 
+// result is what ClickHouse said about the query of one request.
+type result struct {
 	explained bool
 	err       error
 }
 
-func (e *explainer) Query(ctx context.Context, query string, args ...any) (driver.Rows, error) {
-	e.explained = true
+// explainer asks ClickHouse to plan each query without running it, and puts the answer in the request's result.
+type explainer struct {
+	database.DatabaseClient
+}
 
+func (e explainer) Query(ctx context.Context, query string, args ...any) (driver.Rows, error) {
 	rows, err := e.DatabaseClient.Query(ctx, "EXPLAIN "+query, args...)
 	if err == nil {
 		err = rows.Close()
 	}
 
-	e.err = err
+	if answer, ok := ctx.Value(resultKey{}).(*result); ok {
+		answer.explained, answer.err = true, err
+	}
 
 	return nil, errExplained
 }
@@ -64,6 +69,8 @@ func requestTo(path string, operation *openapi3.Operation) string {
 // TestGeneratedQueries checks that ClickHouse accepts the SQL of every endpoint. It needs the ClickHouse that the code
 // was generated from: set CONFIG_FILE, or run make test-queries.
 func TestGeneratedQueries(t *testing.T) {
+	t.Parallel()
+
 	configFile := os.Getenv("CONFIG_FILE")
 	if configFile == "" {
 		t.Skip("CONFIG_FILE is not set")
@@ -78,21 +85,25 @@ func TestGeneratedQueries(t *testing.T) {
 	client, err := database.NewClient(&cfg.ClickHouse, logger)
 	require.NoError(t, err)
 
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
 
-	db := &explainer{DatabaseClient: client}
-	handler := handlers.Handler(&Server{db: db, config: cfg})
+	handler := handlers.Handler(&Server{db: explainer{client}, config: cfg})
 
 	spec, err := handlers.GetSwagger()
 	require.NoError(t, err)
 
 	for path, item := range spec.Paths.Map() {
-		db.explained, db.err = false, nil
-		w := httptest.NewRecorder()
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
 
-		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, requestTo(path, item.Get), http.NoBody))
+			answer := &result{}
+			ctx := context.WithValue(t.Context(), resultKey{}, answer)
+			w := httptest.NewRecorder()
 
-		assert.True(t, db.explained, "%s sent no query: %s", path, w.Body)
-		assert.NoError(t, db.err, path)
+			handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, requestTo(path, item.Get), http.NoBody))
+
+			assert.True(t, answer.explained, "no query was sent: %s", w.Body)
+			assert.NoError(t, answer.err)
+		})
 	}
 }
