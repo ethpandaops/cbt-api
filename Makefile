@@ -23,7 +23,7 @@ PROTO_PACKAGE := $(shell yq eval '.proto.package' $(CONFIG_FILE))
 PROTO_GO_PACKAGE := $(shell yq eval '.proto.go_package' $(CONFIG_FILE))
 PROTO_INCLUDE_COMMENTS := $(shell yq eval '.proto.include_comments' $(CONFIG_FILE))
 
-# Private tables are generated from their own database, under <base_path>/private. Both are optional.
+# Private tables are generated from their own database, which is optional.
 HAS_PRIVATE := $(shell yq eval '(.clickhouse.private.dsn // "") != ""' $(CONFIG_FILE))
 
 # API settings
@@ -268,15 +268,18 @@ run: build-binary
 	  --verbose \
 	  --debug
 
-# A name in both databases would overwrite the public table's files
+# The /private segment tells openapi-preprocess which tables need a token. It takes the segment out of the path.
 .generate-private-protos: .generate-protos
 ifeq (true,$(HAS_PRIVATE))
-	@$(MAKE) .generate-protos CH_KEY=.clickhouse.private API_SUBPATH=/private TABLES_FILE=.tables.private.txt
-	@DUPLICATES=$$(for f in .tables.txt .tables.private.txt; do tr ',' '\n' < $$f; done | sort | uniq -d); \
+	@$(MAKE) .discover-tables CH_KEY=.clickhouse.private API_SUBPATH=/private TABLES_FILE=.tables.private.txt
+	@DUPLICATES=$$(for f in .tables.txt .tables.private.txt; do tr ',' '\n' < $$f; done | sort | uniq -d | paste -sd' ' -); \
 	if [ -n "$$DUPLICATES" ]; then \
-		printf "$(RED)Both public and private: $$DUPLICATES$(RESET)\n"; \
+		printf "$(RED)In both the public and the private database: $$DUPLICATES. Drop or rename one of each.$(RESET)\n"; \
 		exit 1; \
 	fi
+	@$(MAKE) .generate-protos CH_KEY=.clickhouse.private API_SUBPATH=/private TABLES_FILE=.tables.private.txt
+else
+	@rm -f .tables.private.txt
 endif
 
 .compile-protos: .generate-private-protos
@@ -509,8 +512,8 @@ integration-test: build-binary
 			printf "$(YELLOW)⚠ $$HTTP_CODE (endpoint exists, may have validation/query errors)$(RESET)\n"; \
 		fi; \
 	done; \
-	printf "$(CYAN)  Testing /api/v1/private/fct_example_private needs a token...$(RESET) "; \
-	HTTP_CODE=$$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:18080/api/v1/private/fct_example_private?id_eq=1"); \
+	printf "$(CYAN)  Testing /api/v1/fct_example_private needs a token...$(RESET) "; \
+	HTTP_CODE=$$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:18080/api/v1/fct_example_private?id_eq=1"); \
 	if [ "$$HTTP_CODE" = "401" ]; then \
 		printf "$(GREEN)✓ $$HTTP_CODE$(RESET)\n"; \
 	else \

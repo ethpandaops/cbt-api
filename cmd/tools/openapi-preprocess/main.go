@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -23,6 +24,8 @@ import (
 // ============================================================================
 // Type Definitions
 // ============================================================================
+
+var errPublicAndPrivate = errors.New("table is in both the public and the private database")
 
 // ProtoDescriptions maps service name -> field name -> description.
 type ProtoDescriptions map[string]map[string]string
@@ -135,6 +138,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := servePrivateTables(doc); err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Apply transformations
 	_ = applyTransformations(doc, descriptions, fieldTypes, annotations, excludePatterns)
 
@@ -182,26 +190,40 @@ func applyTransformations(doc *openapi3.T, descriptions ProtoDescriptions, field
 	stats.PathsExcluded = filterExcludedPaths(doc, excludePatterns)
 	filterExcludedTags(doc, excludePatterns)
 
-	// 6. Document that private tables need a token
-	requireBearerToken(doc)
-
 	return stats
 }
 
-// requireBearerToken marks the operations of private tables as needing a bearer token.
-func requireBearerToken(doc *openapi3.T) {
-	const scheme = "bearer"
+// servePrivateTables gives private tables their public paths, and marks their operations as needing a bearer token.
+// Their protos are generated with one more path segment, /private, which is how they are known here.
+func servePrivateTables(doc *openapi3.T) error {
+	const (
+		scheme  = "bearer"
+		segment = "/private/"
+	)
 
 	for path, item := range doc.Paths.Map() {
-		if item.Get == nil || !strings.Contains(path, "/private/") {
+		if !strings.Contains(path, segment) {
 			continue
 		}
 
-		item.Get.Security = openapi3.NewSecurityRequirements().With(openapi3.NewSecurityRequirement().Authenticate(scheme))
+		target := strings.Replace(path, segment, "/", 1)
+		if doc.Paths.Value(target) != nil {
+			return fmt.Errorf("%w: %s", errPublicAndPrivate, target)
+		}
+
+		for _, operation := range item.Operations() {
+			operation.Security = openapi3.NewSecurityRequirements().With(openapi3.NewSecurityRequirement().Authenticate(scheme))
+		}
+
+		doc.Paths.Delete(path)
+		doc.Paths.Set(target, item)
+
 		doc.Components.SecuritySchemes = openapi3.SecuritySchemes{
 			scheme: {Value: openapi3.NewSecurityScheme().WithType("http").WithScheme(scheme).WithBearerFormat("JWT")},
 		}
 	}
+
+	return nil
 }
 
 // ============================================================================
@@ -1143,11 +1165,6 @@ func extractTableNameFromPath(path string) string {
 	parts := strings.Split(path, "/")
 	if len(parts) < 3 {
 		return ""
-	}
-
-	// A private table is one segment deeper: /api/v1/private/fct_block
-	if parts[2] == "private" && len(parts) > 3 {
-		return parts[3]
 	}
 
 	// Return the table name part (third segment after /api/v1/)

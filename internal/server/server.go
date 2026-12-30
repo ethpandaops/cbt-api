@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
@@ -124,7 +125,7 @@ func newHandler(cfg *config.Config, db, private database.DatabaseClient, logger 
 	handler := middleware.Logging(logger)(mux)
 	handler = middleware.NotFoundHandler()(handler)
 	handler = middleware.QueryParameterValidation(logger)(handler)
-	handler = auth.Middleware(authConfig, cfg.API.BasePath+"/private/")(handler)
+	handler = auth.Middleware(authConfig, isPrivate(cfg.API.BasePath))(handler)
 	handler = middleware.CORS()(handler)
 	handler = middleware.Recovery(logger)(handler)
 	handler = middleware.Metrics()(handler)
@@ -142,6 +143,16 @@ func newHandler(cfg *config.Config, db, private database.DatabaseClient, logger 
 	}
 
 	return handler, nil
+}
+
+// isPrivate returns a function that reports whether a path is under the endpoints of a private table.
+func isPrivate(basePath string) func(path string) bool {
+	return func(path string) bool {
+		rest, ok := strings.CutPrefix(path, basePath+"/")
+		table, _, _ := strings.Cut(rest, "/")
+
+		return ok && privateTables[table]
+	}
 }
 
 // serveScalarDocs serves the Scalar API documentation UI.

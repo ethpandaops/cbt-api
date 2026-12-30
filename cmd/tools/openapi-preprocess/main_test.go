@@ -1045,3 +1045,29 @@ func TestWriteOpenAPIYAML(t *testing.T) {
 	assert.NotEmpty(t, content)
 	assert.Contains(t, string(content), "Test API")
 }
+
+func TestServePrivateTables(t *testing.T) {
+	newDoc := func(paths ...string) *openapi3.T {
+		doc := &openapi3.T{Paths: openapi3.NewPaths(), Components: &openapi3.Components{}}
+		for _, path := range paths {
+			doc.Paths.Set(path, &openapi3.PathItem{Get: &openapi3.Operation{}})
+		}
+
+		return doc
+	}
+
+	doc := newDoc("/api/v1/fct_public", "/api/v1/private/fct_secret", "/api/v1/private/fct_secret/{id}")
+	require.NoError(t, servePrivateTables(doc))
+
+	needToken := make(map[string]bool)
+	for path, item := range doc.Paths.Map() {
+		needToken[path] = item.Get.Security != nil
+	}
+
+	assert.Equal(t, map[string]bool{
+		"/api/v1/fct_public": false, "/api/v1/fct_secret": true, "/api/v1/fct_secret/{id}": true,
+	}, needToken)
+
+	err := servePrivateTables(newDoc("/api/v1/fct_example", "/api/v1/private/fct_example"))
+	require.ErrorContains(t, err, "both the public and the private database: /api/v1/fct_example")
+}

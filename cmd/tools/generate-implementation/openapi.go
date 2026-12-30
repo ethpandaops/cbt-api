@@ -23,7 +23,7 @@ type Endpoint struct {
 	ParamsType    string // "FctBlockServiceListParams"
 	ResponseType  string // Item type for responses (e.g., "FctBlock")
 	TableName     string // "fct_block"
-	Private       bool   // Whether the table is in the private database
+	Private       bool   // Whether the table is in the private database, so the operation needs a token
 	Parameters    []Param
 	PathParameter *Param // For Get operations: the primary key path parameter
 }
@@ -100,6 +100,7 @@ func parseEndpoint(basePath string, path, method string, op *openapi3.Operation)
 		Method:      method,
 		OperationID: op.OperationID,
 		HandlerName: toHandlerName(op.OperationID),
+		Private:     op.Security != nil && len(*op.Security) > 0,
 	}
 
 	// Extract table name from path using configured base path
@@ -107,7 +108,6 @@ func parseEndpoint(basePath string, path, method string, op *openapi3.Operation)
 	// or "/api/v1/fct_block/{slotStartDateTime}" → "fct_block"
 	trimmedPath := strings.TrimPrefix(path, basePath)
 	trimmedPath = strings.TrimPrefix(trimmedPath, "/") // Remove leading slash
-	trimmedPath, endpoint.Private = strings.CutPrefix(trimmedPath, "private/")
 	parts := strings.Split(trimmedPath, "/")
 	endpoint.TableName = parts[0]
 

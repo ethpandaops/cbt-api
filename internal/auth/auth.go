@@ -28,10 +28,10 @@ const keysTimeout = 10 * time.Second
 
 type subjectKey struct{}
 
-// Middleware lets a request to a path under prefix through only with a valid token of an allowed group.
+// Middleware lets a request to a private path through only with a valid token of an allowed group.
 // Without a complete config it lets none through. The issuer's keys are fetched when a token needs them, so other
 // paths work whether or not the issuer is reachable.
-func Middleware(cfg config.AuthConfig, prefix string) func(http.Handler) http.Handler {
+func Middleware(cfg config.AuthConfig, private func(path string) bool) func(http.Handler) http.Handler {
 	var verifier *oidc.IDTokenVerifier
 
 	if cfg.Issuer != "" && cfg.JWKSURL != "" && cfg.ClientID != "" && len(cfg.Groups) > 0 {
@@ -45,7 +45,7 @@ func Middleware(cfg config.AuthConfig, prefix string) func(http.Handler) http.Ha
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !strings.HasPrefix(r.URL.Path, prefix) {
+			if !private(r.URL.Path) {
 				next.ServeHTTP(w, r)
 
 				return

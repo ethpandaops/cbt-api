@@ -29,7 +29,7 @@ clickhouse:
       - admin_cbt_incremental
     exclude:
       - "*_local"  # Exclude all local tables
-  # Optional: tables that need a token, served under <base_path>/private
+  # Optional: a database whose tables need a token
   private:
     dsn: "" # A login that can read the private database, such as "clickhouse://private:secret@localhost:9000"
     database: "private_mainnet"

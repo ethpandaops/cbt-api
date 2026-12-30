@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,6 +27,8 @@ import (
 	"github.com/ethpandaops/cbt-api/internal/database"
 	"github.com/ethpandaops/cbt-api/internal/handlers"
 )
+
+const notStored = "private, no-store"
 
 var (
 	errRecorded   = errors.New("recorded")
@@ -55,9 +59,30 @@ func requiredFilter(operation *openapi3.Operation) string {
 	return ""
 }
 
-// TestPrivateEndpoints calls every generated endpoint. A private one must read nothing without a token, and only the
-// private database with one. A public one must read only the public database.
-func TestPrivateEndpoints(t *testing.T) {
+// tablesInPrivateDatabase returns the tables that make proto found in the private database, none when there is no such database.
+func tablesInPrivateDatabase(t *testing.T) map[string]bool {
+	t.Helper()
+
+	tables := make(map[string]bool)
+
+	list, err := os.ReadFile("../../.tables.private.txt")
+	if errors.Is(err, fs.ErrNotExist) {
+		return tables
+	}
+
+	require.NoError(t, err)
+
+	for _, table := range strings.FieldsFunc(string(list), func(r rune) bool { return r == ',' || r == '\n' }) {
+		tables[table] = true
+	}
+
+	return tables
+}
+
+// newTestServer returns the config and a valid token for a server whose issuer is a test server.
+func newTestServer(t *testing.T) (*config.Config, string) {
+	t.Helper()
+
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 
@@ -66,7 +91,7 @@ func TestPrivateEndpoints(t *testing.T) {
 			{Key: key.Public(), KeyID: "key", Algorithm: "RS256", Use: "sig"},
 		}})
 	}))
-	defer keys.Close()
+	t.Cleanup(keys.Close)
 
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "key"))
 	require.NoError(t, err)
@@ -82,10 +107,7 @@ func TestPrivateEndpoints(t *testing.T) {
 	token, err := signed.CompactSerialize()
 	require.NoError(t, err)
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-
-	cfg := &config.Config{
+	return &config.Config{
 		API: config.APIConfig{BasePath: "/api/v1"},
 		ClickHouse: config.ClickHouseConfig{
 			Database: "example",
@@ -97,7 +119,18 @@ func TestPrivateEndpoints(t *testing.T) {
 		Headers: config.HeadersConfig{Policies: []config.HeaderPolicy{
 			{Name: "all", PathPattern: ".*", Headers: map[string]string{"Cache-Control": "public, max-age=60"}},
 		}},
-	}
+	}, token
+}
+
+// TestPrivateEndpoints calls every generated endpoint. The endpoints of the tables in the private database must read
+// nothing without a token, and only that database with one. The others must read only the public database.
+func TestPrivateEndpoints(t *testing.T) {
+	cfg, token := newTestServer(t)
+	expected := tablesInPrivateDatabase(t)
+	served := make(map[string]bool)
+
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
 
 	spec, err := handlers.GetSwagger()
 	require.NoError(t, err)
@@ -128,7 +161,11 @@ func TestPrivateEndpoints(t *testing.T) {
 			return w
 		}
 
-		if !strings.HasPrefix(path, "/api/v1/private/") {
+		table, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/v1/"), "/")
+
+		assert.Equal(t, expected[table], item.Get.Security != nil, path)
+
+		if !expected[table] {
 			for _, handler := range []http.Handler{handler, withoutPrivate} {
 				w := call(handler, "")
 
@@ -141,21 +178,107 @@ func TestPrivateEndpoints(t *testing.T) {
 			continue
 		}
 
+		served[table] = true
+
 		w := call(handler, "")
 		assert.Equal(t, http.StatusUnauthorized, w.Code, path)
 		assert.Empty(t, publicDB.queries, path)
 		assert.Empty(t, privateDB.queries, path)
-		assert.Equal(t, []string{"private, no-store"}, w.Header().Values("Cache-Control"), path)
+		assert.Equal(t, []string{notStored}, w.Header().Values("Cache-Control"), path)
 
 		w = call(handler, token)
 
 		assert.Empty(t, publicDB.queries, path)
 		require.Len(t, privateDB.queries, 1, "%s: %s", path, w.Body)
 		assert.Contains(t, privateDB.queries[0], "private_example", path)
-		assert.Equal(t, []string{"private, no-store"}, w.Header().Values("Cache-Control"), path)
+		assert.Equal(t, []string{notStored}, w.Header().Values("Cache-Control"), path)
 
 		w = call(withoutPrivate, token)
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code, path)
 		assert.Empty(t, publicDB.queries, path)
+	}
+
+	assert.Equal(t, expected, served, "every table in the private database has endpoints")
+}
+
+// noRows is a result without rows.
+type noRows struct{ driver.Rows }
+
+func (noRows) Next() bool   { return false }
+func (noRows) Err() error   { return nil }
+func (noRows) Close() error { return nil }
+
+// answering is a database that answers every query with query.
+type answering struct {
+	database.DatabaseClient
+
+	query func() (driver.Rows, error)
+}
+
+func (a *answering) Query(_ context.Context, _ string, _ ...any) (driver.Rows, error) {
+	return a.query()
+}
+
+// TestPrivateResponsesAreNotStored checks the Cache-Control of each kind of response from a private table.
+func TestPrivateResponsesAreNotStored(t *testing.T) {
+	spec, err := handlers.GetSwagger()
+	require.NoError(t, err)
+
+	var path, filter string
+
+	for candidate, item := range spec.Paths.Map() {
+		if item.Get.Security != nil && !strings.Contains(candidate, "{") {
+			path, filter = candidate, requiredFilter(item.Get)
+		}
+	}
+
+	if path == "" {
+		t.Skip("no private tables")
+	}
+
+	cfg, token := newTestServer(t)
+
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+
+	empty := func() (driver.Rows, error) { return noRows{}, nil }
+	failing := func() (driver.Rows, error) { return nil, errRecorded }
+	panicking := func() (driver.Rows, error) { panic("query") }
+
+	tests := []struct {
+		name, method, target, token string
+		query                       func() (driver.Rows, error)
+		want                        int
+	}{
+		{"rows", http.MethodGet, path + filter, token, empty, http.StatusOK},
+		{"no token", http.MethodGet, path + filter, "", empty, http.StatusUnauthorized},
+		{"bad token", http.MethodGet, path + filter, "bad", empty, http.StatusUnauthorized},
+		{"unknown parameter", http.MethodGet, path + "?unknown=1", token, empty, http.StatusBadRequest},
+		{"unknown path", http.MethodGet, path + "/a/b", token, empty, http.StatusNotFound},
+		{"other method", http.MethodPost, path, token, empty, http.StatusMethodNotAllowed},
+		{"failed query", http.MethodGet, path + filter, token, failing, http.StatusInternalServerError},
+		{"panic", http.MethodGet, path + filter, token, panicking, http.StatusInternalServerError},
+	}
+
+	privateDB := &answering{}
+
+	handler, err := newHandler(cfg, &recorder{}, privateDB, logger)
+	require.NoError(t, err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			privateDB.query = tt.query
+
+			r := httptest.NewRequestWithContext(t.Context(), tt.method, tt.target, http.NoBody)
+			if tt.token != "" {
+				r.Header.Set("Authorization", "Bearer "+tt.token)
+			}
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			assert.Equal(t, tt.want, w.Code, w.Body)
+			assert.Equal(t, []string{notStored}, w.Header().Values("Cache-Control"))
+		})
 	}
 }

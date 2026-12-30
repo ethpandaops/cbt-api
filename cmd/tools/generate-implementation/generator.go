@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,6 +23,9 @@ func (g *CodeGenerator) Generate() string {
 
 	// Server struct
 	sb.WriteString(g.generateServerStruct())
+	sb.WriteString("\n\n")
+
+	sb.WriteString(g.generatePrivateTables())
 	sb.WriteString("\n\n")
 
 	// Endpoint implementations
@@ -82,6 +86,29 @@ type Server struct {
 	private *auth.Client
 	config  *config.Config
 }`
+}
+
+// generatePrivateTables generates the set of tables whose endpoints need a token.
+func (g *CodeGenerator) generatePrivateTables() string {
+	var tables []string
+
+	for _, endpoint := range g.spec.Endpoints {
+		if endpoint.Private && !slices.Contains(tables, endpoint.TableName) {
+			tables = append(tables, endpoint.TableName)
+		}
+	}
+
+	var sb strings.Builder
+
+	sb.WriteString("// privateTables are the tables whose endpoints need a token.\nvar privateTables = map[string]bool{\n")
+
+	for _, table := range tables {
+		fmt.Fprintf(&sb, "\t%q: true,\n", table)
+	}
+
+	sb.WriteString("}")
+
+	return sb.String()
 }
 
 // generateHelpers generates helper functions for parsing lists.

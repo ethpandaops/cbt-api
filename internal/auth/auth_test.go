@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	prefix = "/api/v1/private/"
+	path   = "/api/v1/fct_example"
 	issuer = "https://issuer.example/cbt-api/"
 
 	audience = "aud"
@@ -82,7 +82,7 @@ func request(t *testing.T, cfg config.AuthConfig, path, authorization string) *h
 	t.Helper()
 
 	client := NewClient(emptyDatabase{})
-	handler := Middleware(cfg, prefix)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Middleware(cfg, func(requested string) bool { return requested == path })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := client.Query(r.Context(), "SELECT 1"); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
@@ -145,19 +145,19 @@ func TestMiddleware(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := request(t, cfg, prefix+"fct_example", "Bearer "+tt.token)
+			w := request(t, cfg, path, "Bearer "+tt.token)
 			assert.Equal(t, tt.want, w.Code)
 			assert.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 		})
 	}
 
-	assert.Equal(t, http.StatusUnauthorized, request(t, cfg, prefix+"fct_example", "").Code)
-	assert.Equal(t, http.StatusUnauthorized, request(t, cfg, prefix+"fct_example", good).Code)
+	assert.Equal(t, http.StatusUnauthorized, request(t, cfg, path, "").Code)
+	assert.Equal(t, http.StatusUnauthorized, request(t, cfg, path, good).Code)
 
 	// The keys can't be fetched.
 	down := cfg
 	down.JWKSURL = "http://127.0.0.1:1"
-	assert.Equal(t, http.StatusUnauthorized, request(t, down, prefix+"fct_example", "Bearer "+good).Code)
+	assert.Equal(t, http.StatusUnauthorized, request(t, down, path, "Bearer "+good).Code)
 
 	// Every field is needed.
 	for _, incomplete := range []config.AuthConfig{
@@ -167,7 +167,7 @@ func TestMiddleware(t *testing.T) {
 		{Issuer: issuer, JWKSURL: keys.URL, Groups: cfg.Groups},
 		{Issuer: issuer, JWKSURL: keys.URL, ClientID: client},
 	} {
-		assert.Equal(t, http.StatusServiceUnavailable, request(t, incomplete, prefix+"fct_example", "Bearer "+good).Code)
+		assert.Equal(t, http.StatusServiceUnavailable, request(t, incomplete, path, "Bearer "+good).Code)
 	}
 }
 
