@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 
+	"github.com/ethpandaops/cbt-api/internal/auth"
 	"github.com/ethpandaops/cbt-api/internal/config"
 	"github.com/ethpandaops/cbt-api/internal/database"
 	apierrors "github.com/ethpandaops/cbt-api/internal/errors"
@@ -29,12 +30,51 @@ func New(cfg *config.Config, logger logrus.FieldLogger) (*http.Server, error) {
 	}
 
 	// Wrap database client with tracing
-	var tracedDB database.DatabaseClient = telemetry.NewTracedClient(db, cfg.ClickHouse.Database, logger)
+	tracedDB := telemetry.NewTracedClient(db, cfg.ClickHouse.Database, logger)
 
+	handler, err := newHandler(cfg, tracedDB, openPrivate(cfg, logger), logger)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Server{
+		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
+	}, nil
+}
+
+// openPrivate returns the client of the private tables, or nil when they are not configured. It connects on the first
+// query, and a bad DSN is only logged, so the private login never keeps the public tables from being served.
+func openPrivate(cfg *config.Config, logger logrus.FieldLogger) database.DatabaseClient {
+	if cfg.ClickHouse.Private.DSN == "" {
+		return nil
+	}
+
+	private := cfg.ClickHouse
+	private.DSN, private.Database = private.Private.DSN, private.Private.Database
+
+	client, err := database.Open(&private, logger)
+	if err != nil {
+		// The error may quote the DSN and its password.
+		logger.Error("Private tables are not served: clickhouse.private.dsn is invalid")
+
+		return nil
+	}
+
+	return telemetry.NewTracedClient(client, private.Database, logger)
+}
+
+// newHandler builds the routes and middleware. private is nil where no private tables are served.
+func newHandler(cfg *config.Config, db, private database.DatabaseClient, logger logrus.FieldLogger) (http.Handler, error) {
 	// Create generated server implementation.
 	impl := &Server{
-		db:     tracedDB,
-		config: cfg,
+		db:      db,
+		private: auth.NewClient(private),
+		config:  cfg,
 	}
 
 	// Setup router using native http.ServeMux with method routing
@@ -75,10 +115,16 @@ func New(cfg *config.Config, logger logrus.FieldLogger) (*http.Server, error) {
 		logger.WithField("count", len(cfg.Headers.Policies)).Info("initialized headers manager with policies")
 	}
 
+	authConfig := cfg.Auth
+	if private == nil {
+		authConfig = config.AuthConfig{}
+	}
+
 	// Apply middleware stack (wrap the mux)
 	handler := middleware.Logging(logger)(mux)
 	handler = middleware.NotFoundHandler()(handler)
 	handler = middleware.QueryParameterValidation(logger)(handler)
+	handler = auth.Middleware(authConfig, cfg.API.BasePath+"/private/")(handler)
 	handler = middleware.CORS()(handler)
 	handler = middleware.Recovery(logger)(handler)
 	handler = middleware.Metrics()(handler)
@@ -95,14 +141,7 @@ func New(cfg *config.Config, logger logrus.FieldLogger) (*http.Server, error) {
 		handler = headersManager.Middleware(logger.WithField("component", "headers"))(handler)
 	}
 
-	return &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		Handler:           handler,
-		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
-		ReadTimeout:       cfg.Server.ReadTimeout,
-		WriteTimeout:      cfg.Server.WriteTimeout,
-		IdleTimeout:       cfg.Server.IdleTimeout,
-	}, nil
+	return handler, nil
 }
 
 // serveScalarDocs serves the Scalar API documentation UI.

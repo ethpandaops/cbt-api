@@ -67,6 +67,9 @@ jobs:
                 - admin_cbt_incremental
               exclude:
                 - "*_local"  # Exclude all local tables
+            private:
+              dsn: "${{ secrets.CLICKHOUSE_PRIVATE_DSN }}" # Optional
+              database: "private_${{ secrets.CLICKHOUSE_DATABASE }}"
 
           proto:
             output_dir: "./pkg/proto/clickhouse"
@@ -91,6 +94,8 @@ jobs:
           make install-tools
           # Pass VERSION explicitly to ensure OpenAPI spec version matches the release tag
           make build VERSION=${TAG_NAME}
+      - name: Test that private endpoints need a token
+        run: GOEXPERIMENT=jsonv2 go test ./internal/auth ./internal/server
       - name: Set up QEMU
         uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
       - name: Set up Docker Context for Buildx

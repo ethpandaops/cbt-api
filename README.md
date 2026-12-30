@@ -113,6 +113,28 @@ api:
     - fct  # Expose fact tables
 ```
 
+### Private Tables (Optional)
+
+Tables in a second database are served under `/api/v1/private/` and need an OIDC bearer token:
+
+```yaml
+clickhouse:
+  private:
+    dsn: "${CLICKHOUSE_PRIVATE_DSN:-}" # Read only after the token is verified
+    database: "private_mainnet"
+
+auth:
+  issuer: "https://auth.example.com/application/o/cbt-api/"
+  jwks_url: "https://auth.example.com/application/o/cbt-api/jwks/"
+  client_id: "cbt-api" # The token's audience
+  groups: ["readers"]  # The token's groups claim needs one of these
+```
+
+- `make proto` generates endpoints for every table in both databases, so a private table needs no code to be protected. A table name may only be in one of them.
+- Give the main login no access to the private database. ClickHouse then refuses a private read that doesn't go through the token check.
+- Without `clickhouse.private.dsn` or any `auth` field, private endpoints answer 503. Public endpoints never depend on either.
+- Responses are sent with `Cache-Control: private, no-store`.
+
 ### Telemetry (Optional)
 
 ```yaml

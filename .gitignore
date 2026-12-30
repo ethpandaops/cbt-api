@@ -41,6 +41,7 @@ config.yaml
 
 # Generated files
 .tables.txt
+.tables.private.txt
 tmp/
 pkg/
 openapi.yaml

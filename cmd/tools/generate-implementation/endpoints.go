@@ -27,6 +27,24 @@ func generateEndpoints(spec *OpenAPISpec, protoInfo *ProtoInfo) string {
 	return sb.String()
 }
 
+// databaseExpr is the generated code for the database that holds the endpoint's table.
+func (ep Endpoint) databaseExpr() string {
+	if ep.Private {
+		return "s.config.ClickHouse.Private.Database"
+	}
+
+	return "s.config.ClickHouse.Database"
+}
+
+// clientExpr is the generated code for the client that reads the endpoint's table.
+func (ep Endpoint) clientExpr() string {
+	if ep.Private {
+		return "s.private"
+	}
+
+	return "s.db"
+}
+
 // generateListEndpoint generates a List endpoint implementation.
 func generateListEndpoint(ep Endpoint, protoInfo *ProtoInfo) string {
 	// Use composite key to lookup proto info: "table:Operation"
@@ -79,7 +97,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, params handlers.%s) 
 
 	// Use existing Query Builder
 	_, buildSpan := tracer.Start(ctx, "handler.buildQuery")
-	sqlQuery, err := clickhouse.%s(req, s.buildQueryOptions()...)
+	sqlQuery, err := clickhouse.%s(req, s.buildQueryOptions(%s)...)
 	buildSpan.End()
 	if err != nil {
 		span.RecordError(err)
@@ -89,7 +107,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, params handlers.%s) 
 	}
 
 	// Execute query (database wrapper creates child span)
-	rows, err := s.db.Query(ctx, sqlQuery.Query, sqlQuery.Args...)
+	rows, err := %s.Query(ctx, sqlQuery.Query, sqlQuery.Args...)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "query failed")
@@ -145,7 +163,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, params handlers.%s) 
 		ep.HandlerName, ep.HandlerName,
 		requestType,
 		generateFilterAssignments(ep, protoInfo),
-		queryBuilder,
+		queryBuilder, ep.databaseExpr(), ep.clientExpr(),
 		itemType,
 		itemType,
 		ep.ResponseType,
@@ -198,7 +216,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, %s %s) {
 
 	// Use existing Query Builder
 	_, buildSpan := tracer.Start(ctx, "handler.buildQuery")
-	sqlQuery, err := clickhouse.%s(req, s.buildQueryOptions()...)
+	sqlQuery, err := clickhouse.%s(req, s.buildQueryOptions(%s)...)
 	buildSpan.End()
 	if err != nil {
 		span.RecordError(err)
@@ -208,7 +226,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, %s %s) {
 	}
 
 	// Execute query (database wrapper creates child span)
-	rows, err := s.db.Query(ctx, sqlQuery.Query, sqlQuery.Args...)
+	rows, err := %s.Query(ctx, sqlQuery.Query, sqlQuery.Args...)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "query failed")
@@ -255,7 +273,7 @@ func (s *Server) %s(w http.ResponseWriter, r *http.Request, %s %s) {
 		ep.HandlerName, ep.HandlerName, pathParamName,
 		requestType,
 		toProtoGoName(pathParamName), pathParamName,
-		queryBuilder,
+		queryBuilder, ep.databaseExpr(), ep.clientExpr(),
 		itemType)
 }
 

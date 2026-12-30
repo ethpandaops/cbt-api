@@ -23,10 +23,18 @@ PROTO_PACKAGE := $(shell yq eval '.proto.package' $(CONFIG_FILE))
 PROTO_GO_PACKAGE := $(shell yq eval '.proto.go_package' $(CONFIG_FILE))
 PROTO_INCLUDE_COMMENTS := $(shell yq eval '.proto.include_comments' $(CONFIG_FILE))
 
+# Private tables are generated from their own database, under <base_path>/private. Both are optional.
+HAS_PRIVATE := $(shell yq eval '(.clickhouse.private.dsn // "") != ""' $(CONFIG_FILE))
+
 # API settings
 API_BASE_PATH := $(shell yq eval '.api.base_path' $(CONFIG_FILE))
 API_EXPOSE_PREFIXES := $(shell yq eval '.api.expose_prefixes | join(",")' $(CONFIG_FILE))
 endif
+
+# The database that .discover-tables and .generate-protos read, and where its endpoints go
+CH_KEY ?= .clickhouse
+API_SUBPATH ?=
+TABLES_FILE ?= .tables.txt
 
 # Paths
 PROTO_PATH := $(PROTO_OUTPUT)
@@ -144,7 +152,7 @@ generate: .build-tools .openapi .generate-descriptors .generate-server
 	@printf "$(GREEN)✓ Code generation complete$(RESET)\n"
 
 # Generate Protocol Buffers from ClickHouse (separate target for user control)
-proto: .discover-tables .proto
+proto: .generate-protos .generate-private-protos .compile-protos
 	@printf "$(GREEN)✓ Proto generation complete$(RESET)\n"
 
 # Version information (all overridable via environment variables for CI builds)
@@ -177,8 +185,8 @@ run: build-binary
 # Internal targets (not meant to be called directly)
 .discover-tables:
 	@printf "$(CYAN)==> Discovering tables from ClickHouse...$(RESET)\n"
-	@CH_DSN=$$(yq eval '.clickhouse.dsn' $(CONFIG_FILE)); \
-	CH_DB=$$(yq eval '.clickhouse.database' $(CONFIG_FILE)); \
+	@CH_DSN=$$(yq eval '$(CH_KEY).dsn' $(CONFIG_FILE)); \
+	CH_DB=$$(yq eval '$(CH_KEY).database' $(CONFIG_FILE)); \
 	DISCOVERY_PREFIXES=$$(yq eval '.clickhouse.discovery.prefixes | join(",")' $(CONFIG_FILE)); \
 	DISCOVERY_EXCLUDE=$$(yq eval '(.clickhouse.discovery.exclude // []) | join(",")' $(CONFIG_FILE)); \
 	PREFIX_CONDITIONS=$$(echo "$$DISCOVERY_PREFIXES" | tr ',' '\n' | sed "s/.*/(name = '&' OR name LIKE '&_%%')/" | paste -sd'|' - | sed 's/|/ OR /g'); \
@@ -204,19 +212,25 @@ run: build-binary
 	  --user "$$CH_USER:$$CH_PASS" \
 	  --data-binary "$$QUERY FORMAT TSVRaw" 2>&1); \
 	CURL_EXIT=$$?; \
+	if [ $$CURL_EXIT -eq 0 ] && [ -z "$$TABLES" ] && [ -n "$(API_SUBPATH)" ]; then \
+		printf "$(YELLOW)No private tables yet$(RESET)\n"; \
+		: > $(TABLES_FILE); \
+		exit 0; \
+	fi; \
 	if [ $$CURL_EXIT -ne 0 ] || [ -z "$$TABLES" ] || echo "$$TABLES" | grep -qi "error\|exception\|code:\|invalid\|password"; then \
 		printf "$(RED)Error from ClickHouse:$(RESET)\n$$TABLES\n"; \
 		printf "$(YELLOW)⚠️  No tables discovered. Please check your credentials and ensure ClickHouse is accessible.$(RESET)\n"; \
 		exit 1; \
 	fi; \
-	echo $$TABLES > .tables.txt; \
+	echo $$TABLES > $(TABLES_FILE); \
 	printf "$(GREEN)✓ Discovered tables: $$TABLES$(RESET)\n"
 
-.proto: .discover-tables .download-googleapis
+.generate-protos: .discover-tables .download-googleapis
 	@printf "$(CYAN)==> Generating Protocol Buffers from ClickHouse...$(RESET)\n"
-	@TABLES=$$(cat .tables.txt); \
-	CH_DSN=$$(yq eval '.clickhouse.dsn' $(CONFIG_FILE)); \
-	CH_DB=$$(yq eval '.clickhouse.database' $(CONFIG_FILE)); \
+	@TABLES=$$(cat $(TABLES_FILE)); \
+	if [ -z "$$TABLES" ]; then exit 0; fi; \
+	CH_DSN=$$(yq eval '$(CH_KEY).dsn' $(CONFIG_FILE)); \
+	CH_DB=$$(yq eval '$(CH_KEY).database' $(CONFIG_FILE)); \
 	PROTO_OUT=$$(yq eval '.proto.output_dir' $(CONFIG_FILE)); \
 	PROTO_PKG=$$(yq eval '.proto.package' $(CONFIG_FILE)); \
 	PROTO_GO_PKG=$$(yq eval '.proto.go_package' $(CONFIG_FILE)); \
@@ -249,10 +263,23 @@ run: build-binary
 	  --include-comments=$$PROTO_COMMENTS \
 	  --enable-api \
 	  --api-table-prefixes $$API_PREFIXES \
-	  --api-base-path $$API_BASE \
+	  --api-base-path $$API_BASE$(API_SUBPATH) \
 	  --bigint-to-string "*.consensus_payload_value,*.execution_payload_value" \
 	  --verbose \
 	  --debug
+
+# A name in both databases would overwrite the public table's files
+.generate-private-protos: .generate-protos
+ifeq (true,$(HAS_PRIVATE))
+	@$(MAKE) .generate-protos CH_KEY=.clickhouse.private API_SUBPATH=/private TABLES_FILE=.tables.private.txt
+	@DUPLICATES=$$(for f in .tables.txt .tables.private.txt; do tr ',' '\n' < $$f; done | sort | uniq -d); \
+	if [ -n "$$DUPLICATES" ]; then \
+		printf "$(RED)Both public and private: $$DUPLICATES$(RESET)\n"; \
+		exit 1; \
+	fi
+endif
+
+.compile-protos: .generate-private-protos
 	@printf "$(CYAN)==> Compiling proto files to Go...$(RESET)\n"
 	@PROTO_OUT=$$(yq eval '.proto.output_dir' $(CONFIG_FILE)); \
 	protoc \
@@ -323,7 +350,7 @@ clean:
 	@rm -rf $(TMP_DIR)
 	@rm -f $(OUTPUT_FILE)
 	@rm -f .descriptors.pb
-	@rm -f .tables.txt
+	@rm -f .tables.txt .tables.private.txt
 	@rm -rf bin/
 	@rm -f internal/handlers/generated.go
 	@rm -f internal/server/implementation.go
@@ -361,6 +388,8 @@ lint:
 	@for table_file in examples/table_*.sql; do \
 		cat "$$table_file" | curl -X POST "http://localhost:8123/?database=testdb" --user default: --data-binary @- || exit 1; \
 	done
+	@curl -fsS "http://localhost:8123/" --user default: --data-binary "CREATE DATABASE private_testdb"
+	@curl -fsS "http://localhost:8123/?database=private_testdb" --user default: --data-binary @examples/private_table.sql
 	@printf "$(CYAN)==> Seeding test data...$(RESET)\n"
 	@for seed_file in examples/seed_*.sql; do \
 		cat "$$seed_file" | curl -X POST "http://localhost:8123/?database=testdb" --user default: --data-binary @- || exit 1; \
@@ -376,6 +405,15 @@ lint:
 	@printf "%s\n" "  discovery:" >> config.test.yaml
 	@printf "%s\n" "    prefixes:" >> config.test.yaml
 	@printf "%s\n" "      - fct" >> config.test.yaml
+	@printf "%s\n" "  private:" >> config.test.yaml
+	@printf "%s\n" "    dsn: \"clickhouse://default:@localhost:9000\"" >> config.test.yaml
+	@printf "%s\n" "    database: \"private_testdb\"" >> config.test.yaml
+	@printf "%s\n" "" >> config.test.yaml
+	@printf "%s\n" "auth:" >> config.test.yaml
+	@printf "%s\n" "  issuer: \"https://issuer.example/\"" >> config.test.yaml
+	@printf "%s\n" "  jwks_url: \"https://issuer.example/jwks\"" >> config.test.yaml
+	@printf "%s\n" "  client_id: \"cbt-api\"" >> config.test.yaml
+	@printf "%s\n" "  groups: [\"readers\"]" >> config.test.yaml
 	@printf "%s\n" "" >> config.test.yaml
 	@printf "%s\n" "proto:" >> config.test.yaml
 	@printf "%s\n" "  output_dir: \"./pkg/proto/clickhouse\"" >> config.test.yaml
@@ -471,6 +509,14 @@ integration-test: build-binary
 			printf "$(YELLOW)⚠ $$HTTP_CODE (endpoint exists, may have validation/query errors)$(RESET)\n"; \
 		fi; \
 	done; \
+	printf "$(CYAN)  Testing /api/v1/private/fct_example_private needs a token...$(RESET) "; \
+	HTTP_CODE=$$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:18080/api/v1/private/fct_example_private?id_eq=1"); \
+	if [ "$$HTTP_CODE" = "401" ]; then \
+		printf "$(GREEN)✓ $$HTTP_CODE$(RESET)\n"; \
+	else \
+		printf "$(RED)✗ $$HTTP_CODE$(RESET)\n"; \
+		FAILED=1; \
+	fi; \
 	printf "$(CYAN)  Testing /openapi.yaml describes tables with their comments...$(RESET) "; \
 	DESCRIBED=$$(curl -s http://localhost:18080/openapi.yaml | grep -c "description: Tests all integer types"); \
 	if [ "$$DESCRIBED" = "2" ]; then \

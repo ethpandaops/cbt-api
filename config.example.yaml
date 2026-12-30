@@ -29,6 +29,17 @@ clickhouse:
       - admin_cbt_incremental
     exclude:
       - "*_local"  # Exclude all local tables
+  # Optional: tables that need a token, served under <base_path>/private
+  private:
+    dsn: "" # A login that can read the private database, such as "clickhouse://private:secret@localhost:9000"
+    database: "private_mainnet"
+
+# Which OIDC tokens open the private tables. All fields are needed to serve them.
+auth:
+  issuer: ""
+  jwks_url: ""
+  client_id: "" # The audience a token must be issued for
+  groups: [] # A token needs one of these in its groups claim
 
 proto:
   output_dir: "./pkg/proto/clickhouse"

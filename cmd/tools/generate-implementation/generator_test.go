@@ -36,8 +36,8 @@ func TestCodeGenerator_generateServerStruct(t *testing.T) {
 	got := g.generateServerStruct()
 
 	assert.Contains(t, got, "type Server struct {")
-	assert.Contains(t, got, "db     database.DatabaseClient")
-	assert.Contains(t, got, "config *config.Config")
+	assert.Contains(t, got, "db      database.DatabaseClient")
+	assert.Contains(t, got, "config  *config.Config")
 }
 
 func TestCodeGenerator_generateHelpers(t *testing.T) {
@@ -66,7 +66,7 @@ func TestCodeGenerator_generateUtilities(t *testing.T) {
 	assert.Contains(t, got, "func writeJSON(w http.ResponseWriter, data any)")
 	assert.Contains(t, got, "func writeError(w http.ResponseWriter, status int, err error)")
 	assert.Contains(t, got, "func generateNextPageToken(currentToken string, itemCount int) string")
-	assert.Contains(t, got, "func (s *Server) buildQueryOptions() []clickhouse.QueryOption")
+	assert.Contains(t, got, "func (s *Server) buildQueryOptions(databaseName string) []clickhouse.QueryOption")
 
 	// Verify JSON encoding is used
 	assert.Contains(t, got, "json.NewEncoder(w).Encode")
@@ -75,7 +75,7 @@ func TestCodeGenerator_generateUtilities(t *testing.T) {
 	assert.Contains(t, got, "application/json")
 
 	// Verify query options include database and final
-	assert.Contains(t, got, "clickhouse.WithDatabase(s.config.ClickHouse.Database)")
+	assert.Contains(t, got, "clickhouse.WithDatabase(databaseName)")
 	assert.Contains(t, got, "clickhouse.WithFinal()")
 }
 

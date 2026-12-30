@@ -48,6 +48,26 @@ var _ DatabaseClient = (*Client)(nil)
 
 // NewClient creates a new ClickHouse client using the official Go driver.
 func NewClient(cfg *config.ClickHouseConfig, logger logrus.FieldLogger) (*Client, error) {
+	client, err := Open(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	// Test connection
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := client.conn.Ping(ctx); err != nil {
+		_ = client.conn.Close()
+
+		return nil, fmt.Errorf("failed to ping ClickHouse: %w", err)
+	}
+
+	return client, nil
+}
+
+// Open creates a client that connects on its first query.
+func Open(cfg *config.ClickHouseConfig, logger logrus.FieldLogger) (*Client, error) {
 	log := logger.WithFields(logrus.Fields{
 		"module": "clickhouse",
 	})
@@ -67,16 +87,6 @@ func NewClient(cfg *config.ClickHouseConfig, logger logrus.FieldLogger) (*Client
 	conn, err := clickhouse.Open(options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ClickHouse connection: %w", err)
-	}
-
-	// Test connection
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := conn.Ping(ctx); err != nil {
-		_ = conn.Close()
-
-		return nil, fmt.Errorf("failed to ping ClickHouse: %w", err)
 	}
 
 	log.WithFields(logrus.Fields{

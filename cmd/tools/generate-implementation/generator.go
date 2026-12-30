@@ -59,6 +59,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ethpandaops/cbt-api/internal/auth"
 	"github.com/ethpandaops/cbt-api/internal/config"
 	"github.com/ethpandaops/cbt-api/internal/database"
 	apierrors "github.com/ethpandaops/cbt-api/internal/errors"
@@ -77,8 +78,9 @@ import (
 func (g *CodeGenerator) generateServerStruct() string {
 	return `// Server implements the generated ServerInterface.
 type Server struct {
-	db     database.DatabaseClient
-	config *config.Config
+	db      database.DatabaseClient
+	private *auth.Client
+	config  *config.Config
 }`
 }
 
@@ -303,9 +305,9 @@ func generateNextPageToken(currentToken string, itemCount int) string {
 }
 
 // buildQueryOptions creates query options with conditional WithFinal.
-func (s *Server) buildQueryOptions() []clickhouse.QueryOption {
+func (s *Server) buildQueryOptions(databaseName string) []clickhouse.QueryOption {
 	opts := []clickhouse.QueryOption{
-		clickhouse.WithDatabase(s.config.ClickHouse.Database),
+		clickhouse.WithDatabase(databaseName),
 	}
 	if s.config.ClickHouse.UseFinal {
 		opts = append(opts, clickhouse.WithFinal())

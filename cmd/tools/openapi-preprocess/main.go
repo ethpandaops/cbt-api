@@ -182,7 +182,26 @@ func applyTransformations(doc *openapi3.T, descriptions ProtoDescriptions, field
 	stats.PathsExcluded = filterExcludedPaths(doc, excludePatterns)
 	filterExcludedTags(doc, excludePatterns)
 
+	// 6. Document that private tables need a token
+	requireBearerToken(doc)
+
 	return stats
+}
+
+// requireBearerToken marks the operations of private tables as needing a bearer token.
+func requireBearerToken(doc *openapi3.T) {
+	const scheme = "bearer"
+
+	for path, item := range doc.Paths.Map() {
+		if item.Get == nil || !strings.Contains(path, "/private/") {
+			continue
+		}
+
+		item.Get.Security = openapi3.NewSecurityRequirements().With(openapi3.NewSecurityRequirement().Authenticate(scheme))
+		doc.Components.SecuritySchemes = openapi3.SecuritySchemes{
+			scheme: {Value: openapi3.NewSecurityScheme().WithType("http").WithScheme(scheme).WithBearerFormat("JWT")},
+		}
+	}
 }
 
 // ============================================================================
@@ -1124,6 +1143,11 @@ func extractTableNameFromPath(path string) string {
 	parts := strings.Split(path, "/")
 	if len(parts) < 3 {
 		return ""
+	}
+
+	// A private table is one segment deeper: /api/v1/private/fct_block
+	if parts[2] == "private" && len(parts) > 3 {
+		return parts[3]
 	}
 
 	// Return the table name part (third segment after /api/v1/)

@@ -345,7 +345,7 @@ func TestGenerateEndpoint(t *testing.T) {
 				"func (s *Server) FctBlockServiceList(w http.ResponseWriter, r *http.Request, params handlers.FctBlockServiceListParams)",
 				"req := &clickhouse.ListFctBlockRequest{",
 				"PageSize: 100,",
-				"clickhouse.BuildListFctBlockQuery(req, s.buildQueryOptions()...)",
+				"clickhouse.BuildListFctBlockQuery(req, s.buildQueryOptions(s.config.ClickHouse.Database)...)",
 				"s.db.Query(ctx, sqlQuery.Query, sqlQuery.Args...)",
 				"items := make([]handlers.FctBlock, 0, req.PageSize)",
 				"var item handlers.FctBlock",

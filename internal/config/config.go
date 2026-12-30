@@ -21,6 +21,15 @@ type Config struct {
 	API        APIConfig        `mapstructure:"api"`
 	Telemetry  TelemetryConfig  `mapstructure:"telemetry"`
 	Headers    HeadersConfig    `mapstructure:"headers"`
+	Auth       AuthConfig       `mapstructure:"auth"`
+}
+
+// AuthConfig says which OIDC tokens open the endpoints of private tables. All fields are required to serve them.
+type AuthConfig struct {
+	Issuer   string   `mapstructure:"issuer"`
+	JWKSURL  string   `mapstructure:"jwks_url"`
+	ClientID string   `mapstructure:"client_id"` // The audience a token must be issued for
+	Groups   []string `mapstructure:"groups"`    // A token needs one of these in its groups claim
 }
 
 // ProtoConfig holds Protocol Buffer generation configuration.
@@ -57,6 +66,7 @@ type ClickHouseConfig struct {
 	Database  string               `mapstructure:"database"`
 	UseFinal  bool                 `mapstructure:"use_final"`
 	Discovery TableDiscoveryConfig `mapstructure:"discovery"`
+	Private   PrivateConfig        `mapstructure:"private"`
 
 	// Connection pool settings
 	MaxOpenConns    int           `mapstructure:"max_open_conns"`
@@ -76,6 +86,12 @@ type ClickHouseConfig struct {
 
 	// TLS settings
 	InsecureSkipVerify bool `mapstructure:"insecure_skip_verify"`
+}
+
+// PrivateConfig is where the private tables are and the login that reads them. Other settings are shared.
+type PrivateConfig struct {
+	DSN      string `mapstructure:"dsn"`
+	Database string `mapstructure:"database"`
 }
 
 // TableDiscoveryConfig holds table discovery configuration for proto generation.
