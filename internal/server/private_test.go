@@ -11,13 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
@@ -30,10 +28,7 @@ import (
 
 const notStored = "private, no-store"
 
-var (
-	errRecorded   = errors.New("recorded")
-	pathParameter = regexp.MustCompile(`\{[^}]+\}`)
-)
+var errRecorded = errors.New("recorded")
 
 // recorder is a database that only records the queries it gets.
 type recorder struct {
@@ -46,17 +41,6 @@ func (r *recorder) Query(_ context.Context, query string, _ ...any) (driver.Rows
 	r.queries = append(r.queries, query)
 
 	return nil, errRecorded
-}
-
-// requiredFilter returns a query string that satisfies the operation's required filters.
-func requiredFilter(operation *openapi3.Operation) string {
-	for _, parameter := range operation.Parameters {
-		if strings.HasSuffix(parameter.Value.Name, "_eq") && parameter.Value.Extensions["x-required-group"] != nil {
-			return "?" + parameter.Value.Name + "=1"
-		}
-	}
-
-	return ""
 }
 
 // tablesInPrivateDatabase returns the tables that make proto found in the private database, none when there is no such database.
@@ -145,7 +129,7 @@ func TestPrivateEndpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	for path, item := range spec.Paths.Map() {
-		target := pathParameter.ReplaceAllString(path, "1") + requiredFilter(item.Get)
+		target := requestTo(path, item.Get)
 
 		call := func(handler http.Handler, token string) *httptest.ResponseRecorder {
 			publicDB.queries, privateDB.queries = nil, nil
@@ -224,11 +208,11 @@ func TestPrivateResponsesAreNotStored(t *testing.T) {
 	spec, err := handlers.GetSwagger()
 	require.NoError(t, err)
 
-	var path, filter string
+	var path, target string
 
 	for candidate, item := range spec.Paths.Map() {
 		if item.Get.Security != nil && !strings.Contains(candidate, "{") {
-			path, filter = candidate, requiredFilter(item.Get)
+			path, target = candidate, requestTo(candidate, item.Get)
 		}
 	}
 
@@ -250,14 +234,14 @@ func TestPrivateResponsesAreNotStored(t *testing.T) {
 		query                       func() (driver.Rows, error)
 		want                        int
 	}{
-		{"rows", http.MethodGet, path + filter, token, empty, http.StatusOK},
-		{"no token", http.MethodGet, path + filter, "", empty, http.StatusUnauthorized},
-		{"bad token", http.MethodGet, path + filter, "bad", empty, http.StatusUnauthorized},
+		{"rows", http.MethodGet, target, token, empty, http.StatusOK},
+		{"no token", http.MethodGet, target, "", empty, http.StatusUnauthorized},
+		{"bad token", http.MethodGet, target, "bad", empty, http.StatusUnauthorized},
 		{"unknown parameter", http.MethodGet, path + "?unknown=1", token, empty, http.StatusBadRequest},
 		{"unknown path", http.MethodGet, path + "/a/b", token, empty, http.StatusNotFound},
 		{"other method", http.MethodPost, path, token, empty, http.StatusMethodNotAllowed},
-		{"failed query", http.MethodGet, path + filter, token, failing, http.StatusInternalServerError},
-		{"panic", http.MethodGet, path + filter, token, panicking, http.StatusInternalServerError},
+		{"failed query", http.MethodGet, target, token, failing, http.StatusInternalServerError},
+		{"panic", http.MethodGet, target, token, panicking, http.StatusInternalServerError},
 	}
 
 	privateDB := &answering{}

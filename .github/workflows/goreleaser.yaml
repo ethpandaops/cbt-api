@@ -59,6 +59,7 @@ jobs:
           clickhouse:
             dsn: "${{ secrets.CLICKHOUSE_DSN }}"
             database: "${{ secrets.CLICKHOUSE_DATABASE }}"
+            use_final: true # As the deployed API, so test-queries checks the same SQL
             discovery:
               prefixes:
                 - fct
@@ -96,6 +97,8 @@ jobs:
           make build VERSION=${TAG_NAME}
       - name: Test that private endpoints need a token
         run: GOEXPERIMENT=jsonv2 go test ./internal/auth ./internal/server
+      - name: Check that ClickHouse accepts the generated queries
+        run: make test-queries
       - name: Set up QEMU
         uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
       - name: Set up Docker Context for Buildx

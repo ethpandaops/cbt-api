@@ -1,4 +1,4 @@
-.PHONY: help install-tools proto generate build build-binary run clean fmt lint test unit-test integration-test
+.PHONY: help install-tools proto generate build build-binary run clean fmt lint test unit-test integration-test test-queries
 
 # Colors for output (use printf for cross-platform compatibility)
 CYAN := \033[0;36m
@@ -44,7 +44,7 @@ PREPROCESS_TOOL := ./cmd/tools/openapi-preprocess
 POSTPROCESS_TOOL := ./cmd/tools/openapi-postprocess
 
 # Generator image, pinned by digest so a release generates with a known build
-CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.34@sha256:6d4df5702cecb4c9f039e349987ad0a47d6b216a60d66a5d32408f63ef4843a7
+CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.35@sha256:84b9db8185a8f8904d6dbb7a819a3453eb20eb90d6a9f4b78c03a002621a2ef2
 
 # Vendored googleapis path
 GOOGLEAPIS_DIR := ./third_party/googleapis
@@ -70,6 +70,7 @@ help: ## Show this help message
 	@printf "\n"
 	@printf "$(GREEN)Testing:$(RESET)\n"
 	@printf "  $(CYAN)make unit-test$(RESET)      # Run unit tests only\n"
+	@printf "  $(CYAN)make test-queries$(RESET)   # Check that ClickHouse accepts the SQL of every endpoint\n"
 	@printf "  $(CYAN)make integration-test$(RESET) # Run integration tests only (requires ClickHouse + seeded data)\n"
 
 # Install required development tools (one-time setup)
@@ -459,6 +460,7 @@ test: clean
 	@$(MAKE) proto generate CONFIG_FILE=config.test.yaml
 	@printf "$(CYAN)==> Running tests...$(RESET)\n"
 	@$(MAKE) unit-test integration-test
+	@$(MAKE) test-queries CONFIG_FILE=config.test.yaml
 	@$(MAKE) .cleanup-test-env
 	@printf "$(GREEN)✓ All tests passed$(RESET)\n"
 
@@ -468,6 +470,11 @@ unit-test:
 	@go install gotest.tools/gotestsum@latest
 	@gotestsum --raw-command go test -v -race -failfast -coverprofile=coverage.out -covermode=atomic -json $$(go list ./...) && \
 		printf "$(GREEN)✓ Unit tests passed$(RESET)\n"
+
+# Check that ClickHouse accepts the SQL of every generated endpoint, without running it (requires the ClickHouse in CONFIG_FILE)
+test-queries:
+	@printf "$(CYAN)==> Checking generated queries...$(RESET)\n"
+	@CONFIG_FILE=$(abspath $(CONFIG_FILE)) GOEXPERIMENT=jsonv2 go test -count=1 -timeout 20m -run '^TestGeneratedQueries$$' ./internal/server
 
 # Run integration tests (requires ClickHouse to be running with seeded data)
 integration-test: build-binary
