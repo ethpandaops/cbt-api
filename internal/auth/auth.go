@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -22,6 +23,9 @@ var (
 	errOtherClient      = errors.New("token was issued to another client")
 )
 
+// keysTimeout bounds a fetch of the issuer's keys, which every request that needs them waits for.
+const keysTimeout = 10 * time.Second
+
 type subjectKey struct{}
 
 // Middleware lets a request to a path under prefix through only with a valid token of an allowed group.
@@ -31,7 +35,8 @@ func Middleware(cfg config.AuthConfig, prefix string) func(http.Handler) http.Ha
 	var verifier *oidc.IDTokenVerifier
 
 	if cfg.Issuer != "" && cfg.JWKSURL != "" && cfg.ClientID != "" && len(cfg.Groups) > 0 {
-		keys := oidc.NewRemoteKeySet(context.Background(), cfg.JWKSURL)
+		client := &http.Client{Timeout: keysTimeout}
+		keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), cfg.JWKSURL)
 		verifier = oidc.NewVerifier(cfg.Issuer, keys, &oidc.Config{
 			ClientID:             cfg.ClientID,
 			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
