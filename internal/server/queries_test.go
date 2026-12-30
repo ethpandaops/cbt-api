@@ -50,18 +50,19 @@ func (c *collector) Query(_ context.Context, sql string, args ...any) (driver.Ro
 	return nil, errCollected
 }
 
-// explain asks ClickHouse to plan the queries together, without running them.
+// explain asks ClickHouse to plan the queries together, without running them. ignore(*) gives them one type for UNION ALL
+// and uses every column: ClickHouse would drop the columns that count() doesn't need, along with their errors.
 func explain(ctx context.Context, client database.DatabaseClient, queries ...generatedQuery) error {
-	counts := make([]string, 0, len(queries))
+	selects := make([]string, 0, len(queries))
 
 	var args []any
 
 	for _, query := range queries {
-		counts = append(counts, "SELECT count() FROM ("+query.sql+")")
+		selects = append(selects, "SELECT ignore(*) FROM ("+query.sql+")")
 		args = append(args, query.args...)
 	}
 
-	rows, err := client.Query(ctx, "EXPLAIN "+strings.Join(counts, " UNION ALL "), args...)
+	rows, err := client.Query(ctx, "EXPLAIN "+strings.Join(selects, " UNION ALL "), args...)
 	if err != nil {
 		return err
 	}
