@@ -60,6 +60,7 @@ Visit `http://localhost:8080/docs` to explore the API via Swagger UI.
 |---------|-------------|
 | `make test` | Run unit tests |
 | `make unit-test` | Run unit tests only |
+| `make test-queries` | Check that ClickHouse accepts the SQL of every endpoint, without running it |
 
 ## Configuration
 
