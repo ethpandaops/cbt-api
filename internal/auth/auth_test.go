@@ -25,8 +25,11 @@ const (
 	issuer = "https://issuer.example/cbt-api/"
 
 	audience = "aud"
+	client   = "cbt-api"
 	expiry   = "exp"
+	groups   = "groups"
 	other    = "other"
+	party    = "azp"
 )
 
 func sign(t *testing.T, algorithm jose.SignatureAlgorithm, key any, claims map[string]any) string {
@@ -60,8 +63,8 @@ func newKey(t *testing.T) *rsa.PrivateKey {
 // claims returns the claims of a good token with changes applied. A nil value removes a claim.
 func claims(changes map[string]any) map[string]any {
 	result := map[string]any{
-		"iss": issuer, audience: "cbt-api", "azp": "cbt-api", "sub": "someone",
-		expiry: time.Now().Add(time.Hour).Unix(), "groups": []string{"others", "readers"},
+		"iss": issuer, audience: client, party: client, "sub": "someone",
+		expiry: time.Now().Add(time.Hour).Unix(), groups: []string{"others", "readers"},
 	}
 
 	for name, value := range changes {
@@ -112,7 +115,7 @@ func TestMiddleware(t *testing.T) {
 	}))
 	defer keys.Close()
 
-	cfg := config.AuthConfig{Issuer: issuer, JWKSURL: keys.URL, ClientID: "cbt-api", Groups: []string{"admins", "readers"}}
+	cfg := config.AuthConfig{Issuer: issuer, JWKSURL: keys.URL, ClientID: client, Groups: []string{"admins", "readers"}}
 	good := sign(t, jose.RS256, key, claims(nil))
 	parts := strings.Split(good, ".")
 
@@ -125,19 +128,19 @@ func TestMiddleware(t *testing.T) {
 		want  int
 	}{
 		{"valid", good, http.StatusOK},
-		{"valid without azp", sign(t, jose.RS256, key, claims(map[string]any{"azp": nil})), http.StatusOK},
-		{"several audiences", sign(t, jose.RS256, key, claims(map[string]any{audience: []string{other, "cbt-api"}})), http.StatusOK},
+		{"valid without azp", sign(t, jose.RS256, key, claims(map[string]any{party: nil})), http.StatusOK},
+		{"several audiences", sign(t, jose.RS256, key, claims(map[string]any{audience: []string{other, client}})), http.StatusOK},
 		{"expired", sign(t, jose.RS256, key, claims(map[string]any{expiry: time.Now().Add(-time.Minute).Unix()})), http.StatusUnauthorized},
 		{"no expiry", sign(t, jose.RS256, key, claims(map[string]any{expiry: nil})), http.StatusUnauthorized},
-		{"another audience", sign(t, jose.RS256, key, claims(map[string]any{audience: other, "azp": other})), http.StatusUnauthorized},
-		{"issued to another client", sign(t, jose.RS256, key, claims(map[string]any{"azp": other})), http.StatusUnauthorized},
+		{"another audience", sign(t, jose.RS256, key, claims(map[string]any{audience: other, party: other})), http.StatusUnauthorized},
+		{"issued to another client", sign(t, jose.RS256, key, claims(map[string]any{party: other})), http.StatusUnauthorized},
 		{"another issuer", sign(t, jose.RS256, key, claims(map[string]any{"iss": "https://issuer.example/other/"})), http.StatusUnauthorized},
 		{"another key", sign(t, jose.RS256, newKey(t), claims(nil)), http.StatusUnauthorized},
 		{"public key as HMAC secret", sign(t, jose.HS256, publicKey, claims(nil)), http.StatusUnauthorized},
 		{"unsigned", "eyJhbGciOiJub25lIn0." + parts[1] + ".", http.StatusUnauthorized},
 		{"not a token", "abc", http.StatusUnauthorized},
-		{"other groups", sign(t, jose.RS256, key, claims(map[string]any{"groups": []string{"others"}})), http.StatusForbidden},
-		{"no groups", sign(t, jose.RS256, key, claims(map[string]any{"groups": nil})), http.StatusForbidden},
+		{"other groups", sign(t, jose.RS256, key, claims(map[string]any{groups: []string{"others"}})), http.StatusForbidden},
+		{"no groups", sign(t, jose.RS256, key, claims(map[string]any{groups: nil})), http.StatusForbidden},
 	}
 
 	for _, tt := range tests {
@@ -159,10 +162,10 @@ func TestMiddleware(t *testing.T) {
 	// Every field is needed.
 	for _, incomplete := range []config.AuthConfig{
 		{},
-		{JWKSURL: keys.URL, ClientID: "cbt-api", Groups: cfg.Groups},
-		{Issuer: issuer, ClientID: "cbt-api", Groups: cfg.Groups},
+		{JWKSURL: keys.URL, ClientID: client, Groups: cfg.Groups},
+		{Issuer: issuer, ClientID: client, Groups: cfg.Groups},
 		{Issuer: issuer, JWKSURL: keys.URL, Groups: cfg.Groups},
-		{Issuer: issuer, JWKSURL: keys.URL, ClientID: "cbt-api"},
+		{Issuer: issuer, JWKSURL: keys.URL, ClientID: client},
 	} {
 		assert.Equal(t, http.StatusServiceUnavailable, request(t, incomplete, prefix+"fct_example", "Bearer "+good).Code)
 	}
