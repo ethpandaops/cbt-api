@@ -433,7 +433,7 @@ unit-test:
 # Check that ClickHouse accepts the SQL of every generated endpoint, without running it (requires the ClickHouse in CONFIG_FILE)
 test-queries:
 	@printf "$(CYAN)==> Checking generated queries...$(RESET)\n"
-	@CONFIG_FILE=$(abspath $(CONFIG_FILE)) GOEXPERIMENT=jsonv2 go test -count=1 -parallel 4 -timeout 20m -run '^TestGeneratedQueries$$' ./internal/server
+	@CONFIG_FILE=$(abspath $(CONFIG_FILE)) GOEXPERIMENT=jsonv2 go test -count=1 -run '^TestGeneratedQueries$$' ./internal/server
 
 # Run integration tests (requires ClickHouse to be running with seeded data)
 integration-test: build-binary

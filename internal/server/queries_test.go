@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,35 +23,50 @@ import (
 	"github.com/ethpandaops/cbt-api/internal/handlers"
 )
 
+// queriesPerRequest is how many queries ClickHouse plans in one request. Nearly all the time goes on round trips.
+const queriesPerRequest = 25
+
 var (
-	errExplained  = errors.New("query was explained, not run")
+	errCollected  = errors.New("query was collected, not run")
 	pathParameter = regexp.MustCompile(`\{[^}]+\}`)
 )
 
-type resultKey struct{}
-
-// result is what ClickHouse said about the query of one request.
-type result struct {
-	explained bool
-	err       error
+// generatedQuery is the query that a request to an endpoint sends.
+type generatedQuery struct {
+	path, sql string
+	args      []any
 }
 
-// explainer asks ClickHouse to plan each query without running it, and puts the answer in the request's result.
-type explainer struct {
+// collector is a database that only keeps the last query it gets.
+type collector struct {
 	database.DatabaseClient
+
+	query *generatedQuery
 }
 
-func (e explainer) Query(ctx context.Context, query string, args ...any) (driver.Rows, error) {
-	rows, err := e.DatabaseClient.Query(ctx, "EXPLAIN "+query, args...)
-	if err == nil {
-		err = rows.Close()
+func (c *collector) Query(_ context.Context, sql string, args ...any) (driver.Rows, error) {
+	c.query = &generatedQuery{sql: sql, args: args}
+
+	return nil, errCollected
+}
+
+// explain asks ClickHouse to plan the queries together, without running them.
+func explain(ctx context.Context, client database.DatabaseClient, queries ...generatedQuery) error {
+	counts := make([]string, 0, len(queries))
+
+	var args []any
+
+	for _, query := range queries {
+		counts = append(counts, "SELECT count() FROM ("+query.sql+")")
+		args = append(args, query.args...)
 	}
 
-	if answer, ok := ctx.Value(resultKey{}).(*result); ok {
-		answer.explained, answer.err = true, err
+	rows, err := client.Query(ctx, "EXPLAIN "+strings.Join(counts, " UNION ALL "), args...)
+	if err != nil {
+		return err
 	}
 
-	return nil, errExplained
+	return rows.Close()
 }
 
 // requestTo returns a request path that satisfies the operation's required filters.
@@ -87,23 +103,33 @@ func TestGeneratedQueries(t *testing.T) {
 
 	t.Cleanup(func() { _ = client.Close() })
 
-	handler := handlers.Handler(&Server{db: explainer{client}, config: cfg})
+	db := &collector{}
+	handler := handlers.Handler(&Server{db: db, config: cfg})
 
 	spec, err := handlers.GetSwagger()
 	require.NoError(t, err)
 
+	var queries []generatedQuery
+
 	for path, item := range spec.Paths.Map() {
-		t.Run(path, func(t *testing.T) {
-			t.Parallel()
+		db.query = nil
+		w := httptest.NewRecorder()
 
-			answer := &result{}
-			ctx := context.WithValue(t.Context(), resultKey{}, answer)
-			w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, requestTo(path, item.Get), http.NoBody))
 
-			handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, requestTo(path, item.Get), http.NoBody))
+		if assert.NotNil(t, db.query, "%s sent no query: %s", path, w.Body) {
+			db.query.path = path
+			queries = append(queries, *db.query)
+		}
+	}
 
-			assert.True(t, answer.explained, "no query was sent: %s", w.Body)
-			assert.NoError(t, answer.err)
-		})
+	for batch := range slices.Chunk(queries, queriesPerRequest) {
+		if explain(t.Context(), client, batch...) == nil {
+			continue
+		}
+
+		for _, query := range batch {
+			assert.NoError(t, explain(t.Context(), client, query), query.path)
+		}
 	}
 }
