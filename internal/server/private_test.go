@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
@@ -44,13 +45,8 @@ func (r *recorder) Query(_ context.Context, query string, _ ...any) (driver.Rows
 }
 
 // requiredFilter returns a query string that satisfies the operation's required filters.
-func requiredFilter(t *testing.T, path string) string {
-	t.Helper()
-
-	spec, err := handlers.GetSwagger()
-	require.NoError(t, err)
-
-	for _, parameter := range spec.Paths.Value(path).Get.Parameters {
+func requiredFilter(operation *openapi3.Operation) string {
+	for _, parameter := range operation.Parameters {
 		if strings.HasSuffix(parameter.Value.Name, "_eq") && parameter.Value.Extensions["x-required-group"] != nil {
 			return "?" + parameter.Value.Name + "=1"
 		}
@@ -106,20 +102,20 @@ func TestPrivateEndpoints(t *testing.T) {
 	spec, err := handlers.GetSwagger()
 	require.NoError(t, err)
 
-	for path := range spec.Paths.Map() {
-		private := strings.HasPrefix(path, "/api/v1/private/")
-		target := pathParameter.ReplaceAllString(path, "1") + requiredFilter(t, path)
+	publicDB, privateDB := &recorder{}, &recorder{}
 
-		call := func(token string, serve *recorder) (*httptest.ResponseRecorder, *recorder, *recorder) {
-			publicDB, privateDB := &recorder{}, serve
+	// The real spec has over a thousand paths and takes a second to load, so every path shares these handlers.
+	handler, err := newHandler(cfg, publicDB, privateDB, logger)
+	require.NoError(t, err)
 
-			var client database.DatabaseClient
-			if privateDB != nil {
-				client = privateDB
-			}
+	withoutPrivate, err := newHandler(cfg, publicDB, nil, logger)
+	require.NoError(t, err)
 
-			handler, err := newHandler(cfg, publicDB, client, logger)
-			require.NoError(t, err)
+	for path, item := range spec.Paths.Map() {
+		target := pathParameter.ReplaceAllString(path, "1") + requiredFilter(item.Get)
+
+		call := func(handler http.Handler, token string) *httptest.ResponseRecorder {
+			publicDB.queries, privateDB.queries = nil, nil
 
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
 			if token != "" {
@@ -129,33 +125,37 @@ func TestPrivateEndpoints(t *testing.T) {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 
-			return w, publicDB, privateDB
+			return w
 		}
 
-		if !private {
-			for _, privateDB := range []*recorder{{}, nil} {
-				w, publicDB, _ := call("", privateDB)
+		if !strings.HasPrefix(path, "/api/v1/private/") {
+			for _, handler := range []http.Handler{handler, withoutPrivate} {
+				w := call(handler, "")
+
 				assert.Len(t, publicDB.queries, 1, path)
 				assert.NotContains(t, strings.Join(publicDB.queries, ""), "private_example", path)
+				assert.Empty(t, privateDB.queries, path)
 				assert.Equal(t, []string{"public, max-age=60"}, w.Header().Values("Cache-Control"), path)
 			}
 
 			continue
 		}
 
-		w, publicDB, privateDB := call("", &recorder{})
+		w := call(handler, "")
 		assert.Equal(t, http.StatusUnauthorized, w.Code, path)
 		assert.Empty(t, publicDB.queries, path)
 		assert.Empty(t, privateDB.queries, path)
 		assert.Equal(t, []string{"private, no-store"}, w.Header().Values("Cache-Control"), path)
 
-		w, publicDB, privateDB = call(token, &recorder{})
+		w = call(handler, token)
+
 		assert.Empty(t, publicDB.queries, path)
 		require.Len(t, privateDB.queries, 1, "%s: %s", path, w.Body)
 		assert.Contains(t, privateDB.queries[0], "private_example", path)
 		assert.Equal(t, []string{"private, no-store"}, w.Header().Values("Cache-Control"), path)
 
-		w, _, _ = call(token, nil)
+		w = call(withoutPrivate, token)
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code, path)
+		assert.Empty(t, publicDB.queries, path)
 	}
 }

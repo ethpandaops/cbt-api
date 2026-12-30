@@ -120,7 +120,7 @@ Tables in a second database are served under `/api/v1/private/` and need an OIDC
 ```yaml
 clickhouse:
   private:
-    dsn: "${CLICKHOUSE_PRIVATE_DSN:-}" # Read only after the token is verified
+    dsn: "http://private:secret@localhost:8123" # Read only after the token is verified
     database: "private_mainnet"
 
 auth:
@@ -130,7 +130,7 @@ auth:
   groups: ["readers"]  # The token's groups claim needs one of these
 ```
 
-- `make proto` generates endpoints for every table in both databases, so a private table needs no code to be protected. A table name may only be in one of them.
+- `make proto` generates endpoints for every table in both databases, so a private table needs no code to be protected. A table name may only be in one of them. It reads the DSNs as written, so use `${VAR}` only in the config the server runs with.
 - Give the main login no access to the private database. ClickHouse then refuses a private read that doesn't go through the token check.
 - Without `clickhouse.private.dsn` or any `auth` field, private endpoints answer 503. Public endpoints never depend on either.
 - Responses are sent with `Cache-Control: private, no-store`.
