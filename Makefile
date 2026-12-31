@@ -120,11 +120,21 @@ install-tools:
 	else \
 		printf "$(GREEN)✓ protoc already installed$(RESET)\n"; \
 	fi
-	@go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
-	@go install github.com/kollalabs/protoc-gen-openapi@latest
-	@go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.5.0
-	@go get github.com/getkin/kin-openapi/openapi3@latest
-	@go get gopkg.in/yaml.v3@latest
+	@if ! command -v protoc-gen-go >/dev/null 2>&1; then \
+		go install google.golang.org/protobuf/cmd/protoc-gen-go@latest; \
+	else \
+		printf "$(GREEN)✓ protoc-gen-go already installed$(RESET)\n"; \
+	fi
+	@if ! command -v protoc-gen-openapi >/dev/null 2>&1; then \
+		go install github.com/kollalabs/protoc-gen-openapi@latest; \
+	else \
+		printf "$(GREEN)✓ protoc-gen-openapi already installed$(RESET)\n"; \
+	fi
+	@if ! command -v oapi-codegen >/dev/null 2>&1; then \
+		go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.5.0; \
+	else \
+		printf "$(GREEN)✓ oapi-codegen already installed$(RESET)\n"; \
+	fi
 	@printf "$(GREEN)✓ Tools installed$(RESET)\n"
 
 # Download googleapis proto files (one-time, vendored locally)
