@@ -90,6 +90,10 @@ jobs:
           # GoReleaser compiles the release binaries directly, so skip make build-binary.
           make proto generate VERSION=${TAG_NAME}
       - name: Check that ClickHouse accepts the generated queries
+        env:
+          # Match GoReleaser's CGO_ENABLED=0 so linux/amd64 reuses the Go build cache
+          # populated here instead of recompiling all generated packages from scratch.
+          CGO_ENABLED: "0"
         run: make test-queries
       - name: Set up Docker Context for Buildx
         shell: bash
