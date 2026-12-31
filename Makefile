@@ -36,7 +36,7 @@ PREPROCESS_TOOL := ./cmd/tools/openapi-preprocess
 POSTPROCESS_TOOL := ./cmd/tools/openapi-postprocess
 
 # Generator image, pinned by digest so a release generates with a known build
-CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.35@sha256:84b9db8185a8f8904d6dbb7a819a3453eb20eb90d6a9f4b78c03a002621a2ef2
+CLICKHOUSE_PROTO_GEN_IMAGE ?= ethpandaops/clickhouse-proto-gen:0.0.36@sha256:f83942d2f537d3ee0964857cee8878ab2655e3ca6effe597a4048b7e65563ece
 
 # Vendored googleapis path
 GOOGLEAPIS_DIR := ./third_party/googleapis
